@@ -37,6 +37,8 @@ export interface BacktestForm {
   /** Raw input text; empty means 0 (fixed-size simulation, no risk stack). */
   initialCapital: string
   riskStack: boolean
+  /** Store each result and promote pending strategies that pass the approval gate; off is a dry run. */
+  persist: boolean
 }
 
 export const DEFAULT_FORM: BacktestForm = {
@@ -48,6 +50,7 @@ export const DEFAULT_FORM: BacktestForm = {
   slippageValue: '',
   initialCapital: '',
   riskStack: true,
+  persist: false,
 }
 
 export interface StrategyBacktestRequest {
@@ -58,6 +61,7 @@ export interface StrategyBacktestRequest {
   slippage: { mode: SlippageMode; value: number }
   initial_capital: number
   risk_stack_enabled: boolean
+  persist: boolean
 }
 
 export type BuildResult = { ok: true; request: StrategyBacktestRequest } | { ok: false; errors: string[] }
@@ -90,6 +94,9 @@ export function buildRequest(form: BacktestForm, today: string): BuildResult {
     else if (form.slippage === 'percent' && v > 100) errors.push('Percent slippage cannot exceed 100.')
     else slippageValue = v
   }
+  if (form.persist && form.slippage !== 'default') {
+    errors.push('A saved run must use the default slippage. Switch Slippage back to Default, or turn off Save this run.')
+  }
 
   let capital = 0
   if (form.initialCapital.trim()) {
@@ -114,11 +121,34 @@ export function buildRequest(form: BacktestForm, today: string): BuildResult {
       slippage: { mode: form.slippage, value: slippageValue },
       initial_capital: capital,
       risk_stack_enabled: form.riskStack,
+      persist: form.persist,
     },
   }
 }
 
 // ── Response ────────────────────────────────────────────────────────────
+
+/** Bootstrap resamples of a strategy's trade P&L. The server sends `{}` for fewer than 10 trades. */
+export interface MonteCarlo {
+  n_simulations?: number
+  net_pnl_p5?: number
+  net_pnl_p50?: number
+  net_pnl_p95?: number
+  /** Percent of the starting capital (of the peak profit when no capital was set). */
+  max_drawdown_pct_p50?: number
+  max_drawdown_pct_p95?: number
+  /** 0 to 1: the share of resamples that lost more than half the starting capital. Always 0 without capital. */
+  ruin_probability?: number
+}
+
+/** What the risk controls did during a run; sent only when capital-aware sizing and risk controls were both on. */
+export interface RiskGate {
+  signals_blocked?: number
+  /** Block reason (`daily_loss_limit`, `max_positions`, …) to the number of entries it stopped. */
+  block_reasons?: Record<string, number>
+  final_circuit_state?: string
+  final_capital?: number
+}
 
 export interface StrategyRun {
   strategy_id: string
@@ -128,7 +158,13 @@ export interface StrategyRun {
   symbols: string[]
   approved: boolean | null
   reason: string | null
+  /** The fields below `reason` are absent from servers that predate the single backtest flow. */
+  promoted?: boolean
+  /** Id of the stored result; set only when the run was saved. */
+  result_id?: string | null
   metrics: Record<string, number | null>
+  monte_carlo?: MonteCarlo
+  risk_gate?: RiskGate | null
   symbols_with_data: number
   error: string | null
 }
@@ -183,6 +219,31 @@ export interface MonthRow {
   loss_days: number
 }
 
+/** One contract (or plain position) a trade was made of: the row the broker terminal would list. */
+export interface LegRow {
+  /** Exchange tradingsymbol, e.g. `NIFTY26N0322500CE`. */
+  symbol: string
+  underlying: string
+  instrument: 'OPTION' | 'EQUITY' | 'OTHER'
+  /** ISO date of the contract expiry; null for non-options. */
+  expiry: string | null
+  strike: number | null
+  option_type: 'CE' | 'PE' | null
+  action: string
+  role: 'short' | 'hedge' | 'long' | 'position'
+  quantity: number
+  entry_time: string
+  exit_time: string
+  entry_price: number
+  exit_price: number
+  gross_pnl: number
+  slippage_cost: number
+  brokerage_cost: number
+  net_pnl: number
+  /** Broker-terminal style: `SHORT_SL`, `LONG_SL`, `TARGET_1`, `SQUAREOFF`, … */
+  exit_type: string
+}
+
 export interface TradeRow {
   date: string
   strategy_id: string
@@ -198,6 +259,9 @@ export interface TradeRow {
   slippage_cost: number
   brokerage_cost: number
   exit_reason: string
+  /** Absent from servers that predate contract-level reporting; read through `legsOf`. */
+  exit_type?: string
+  legs?: LegRow[]
 }
 
 export interface StrategyBacktestResponse {
@@ -208,6 +272,8 @@ export interface StrategyBacktestResponse {
     slippage: { mode: SlippageMode; value: number }
     initial_capital: number
     risk_stack_enabled: boolean
+    /** Absent from servers that cannot save a run, which always answer as a dry run. */
+    persist?: boolean
   }
   strategies: StrategyRun[]
   summary: ReportSummary
@@ -238,6 +304,25 @@ export function fmtIsoShort(iso: string): string {
 export function fmtIsoTick(iso: string): string {
   const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso)
   return m ? `${m[3]} ${MONTHS[Number(m[2]) - 1]} ${m[1].slice(2)}` : iso
+}
+
+/** "01:27 PM" for `2025-05-20T13:27:00`, read off the string so the viewer's timezone never shifts it. */
+export function fmtClock12(iso: string | null | undefined): string {
+  const m = /[T ](\d{2}):(\d{2})/.exec(iso ?? '')
+  if (!m) return '—'
+  const hour = Number(m[1])
+  return `${String(hour % 12 || 12).padStart(2, '0')}:${m[2]} ${hour < 12 ? 'AM' : 'PM'}`
+}
+
+/**
+ * The clock time, with the date in front when it differs from `day` (positions held across sessions).
+ * A 00:00 stamp is a daily bar rather than a trade at midnight, so it shows the date alone.
+ */
+export function fmtLegTime(iso: string, day: string): string {
+  const date = iso.slice(0, 10)
+  const clock = /[T ](\d{2}):(\d{2})/.exec(iso)
+  if (!clock || (clock[1] === '00' && clock[2] === '00')) return fmtIsoShort(date)
+  return date === day ? fmtClock12(iso) : `${fmtIsoShort(date)} ${fmtClock12(iso)}`
 }
 
 /** Prefill for the custom range: the calendar month ending yesterday, as `YYYY-MM-DD` strings. */
@@ -414,6 +499,70 @@ export function groupTrades(daily: DayRow[], trades: TradeRow[]): DayGroup[] {
   return daily.map((d) => ({ date: d.date, pnl: d.pnl, trades: byDay.get(d.date) ?? [] }))
 }
 
+/** Broker-terminal exit label; servers that predate `exit_type` only send the simulator's `exit_reason`. */
+export function exitTypeOf(t: Pick<TradeRow, 'exit_reason' | 'action' | 'exit_type'>): string {
+  if (t.exit_type) return t.exit_type
+  const reason = (t.exit_reason || '').toUpperCase()
+  if (reason === 'SL') return t.action === 'SELL' ? 'SHORT_SL' : 'LONG_SL'
+  return reason === 'CUTOFF' || reason === 'EOD' ? 'SQUAREOFF' : reason
+}
+
+/** The contracts a trade was made of. Without `legs` (older servers) the trade itself is the one position. */
+export function legsOf(t: TradeRow): LegRow[] {
+  if (t.legs?.length) return t.legs
+  return [
+    {
+      symbol: t.symbol,
+      underlying: t.symbol,
+      instrument: 'OTHER',
+      expiry: null,
+      strike: null,
+      option_type: null,
+      action: t.action,
+      role: 'position',
+      quantity: t.quantity,
+      entry_time: t.entry_time,
+      exit_time: t.exit_time,
+      entry_price: t.entry_price,
+      exit_price: t.exit_price,
+      gross_pnl: t.gross_pnl,
+      slippage_cost: t.slippage_cost,
+      brokerage_cost: t.brokerage_cost,
+      net_pnl: t.net_pnl,
+      exit_type: exitTypeOf(t),
+    },
+  ]
+}
+
+const ROLE_LABEL: Record<LegRow['role'], string> = { short: 'Short', hedge: 'Hedge', long: 'Long', position: '' }
+
+/** "Short" / "Hedge" / "Long" for the legs of a structure; empty for a plain position. */
+export const roleLabel = (role: LegRow['role']): string => ROLE_LABEL[role] ?? ''
+
+export interface DayTotals {
+  /** Contracts / positions listed for the day. */
+  positions: number
+  gross: number
+  slippage: number
+  brokerage: number
+  net: number
+}
+
+/** What the legs of a day's trades add up to, so the table can show how gross turns into the day's net. */
+export function dayTotals(trades: TradeRow[]): DayTotals {
+  const sum = trades.reduce(
+    (a, t) => ({
+      positions: a.positions + legsOf(t).length,
+      gross: a.gross + t.gross_pnl,
+      slippage: a.slippage + t.slippage_cost,
+      brokerage: a.brokerage + t.brokerage_cost,
+      net: a.net + t.net_pnl,
+    }),
+    { positions: 0, gross: 0, slippage: 0, brokerage: 0, net: 0 },
+  )
+  return { positions: sum.positions, gross: round2(sum.gross), slippage: round2(sum.slippage), brokerage: round2(sum.brokerage), net: round2(sum.net) }
+}
+
 export interface StrategyRow {
   id: string
   run: StrategyRun
@@ -442,6 +591,35 @@ export function strategyRows(strategies: StrategyRun[], trades: TradeRow[]): Str
   })
 }
 
+export interface GateBadge {
+  label: string
+  tone: 'pos' | 'neg'
+  title: string
+}
+
+/** The Approval gate cell: a prediction for a dry run, the recorded outcome for a saved one. Null when the run reached no verdict. */
+export function gateBadge(run: Pick<StrategyRun, 'approved' | 'promoted'>, saved: boolean): GateBadge | null {
+  if (run.approved == null) return null
+  if (!saved) {
+    return run.approved
+      ? { label: 'would pass', tone: 'pos', title: 'Would pass the approval gate. Nothing was saved.' }
+      : { label: 'would fail', tone: 'neg', title: 'Would fail the approval gate. Nothing was saved.' }
+  }
+  if (!run.approved) return { label: 'rejected', tone: 'neg', title: 'Failed the approval gate. The strategy’s status is unchanged.' }
+  return run.promoted
+    ? { label: 'approved · promoted', tone: 'pos', title: 'Passed the approval gate and moved from pending to approved.' }
+    : { label: 'approved', tone: 'pos', title: 'Passed the approval gate. Only pending strategies are promoted, so its status is unchanged.' }
+}
+
+/** How many strategies a saved run stored, and how many of those it promoted from pending to approved. */
+export function saveOutcome(strategies: Pick<StrategyRun, 'result_id' | 'promoted'>[]): { saved: number; promoted: number } {
+  return { saved: strategies.filter((s) => s.result_id).length, promoted: strategies.filter((s) => s.promoted).length }
+}
+
+/** True when a saved run was asked for but the server answered as a dry run (an API that predates `persist`). */
+export const saveIgnored = (sent: Pick<StrategyBacktestRequest, 'persist'>, report: Pick<StrategyBacktestResponse, 'request'>): boolean =>
+  sent.persist && report.request.persist !== true
+
 // ── CSV ─────────────────────────────────────────────────────────────────
 
 /** One CSV field: quotes when needed and defuses spreadsheet formulas in text cells. */
@@ -458,10 +636,13 @@ function toCsv(header: string[], rows: (string | number | null)[][]): string {
 
 const stamp = (iso: string) => iso.replace('T', ' ')
 
+/** One row per contract, so a spread exports as the short and the hedge it was made of. */
 export function tradesToCsv(trades: TradeRow[]): string {
   return toCsv(
-    ['Date', 'Strategy', 'Symbol', 'Side', 'Quantity', 'Entry time', 'Exit time', 'Entry price', 'Exit price', 'Gross P&L', 'Slippage', 'Brokerage', 'Net P&L', 'Exit reason'],
-    trades.map((t) => [t.date, t.strategy_id, t.symbol, t.action, t.quantity, stamp(t.entry_time), stamp(t.exit_time), t.entry_price, t.exit_price, t.gross_pnl, t.slippage_cost, t.brokerage_cost, t.net_pnl, t.exit_reason]),
+    ['Date', 'Strategy', 'Trade', 'Symbol', 'Underlying', 'Expiry', 'Strike', 'Option type', 'Role', 'Transaction', 'Quantity', 'Entry time', 'Exit time', 'Entry price', 'Exit price', 'Gross P&L', 'Slippage', 'Brokerage', 'Net P&L', 'Exit type', 'Exit reason'],
+    trades.flatMap((t) =>
+      legsOf(t).map((l) => [t.date, t.strategy_id, t.symbol, l.symbol, l.underlying, l.expiry, l.strike, l.option_type, l.role, l.action, l.quantity, stamp(l.entry_time), stamp(l.exit_time), l.entry_price, l.exit_price, l.gross_pnl, l.slippage_cost, l.brokerage_cost, l.net_pnl, l.exit_type, t.exit_reason]),
+    ),
   )
 }
 

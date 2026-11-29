@@ -8,20 +8,30 @@ import {
   describeSlippage,
   defaultCustomRange,
   dayKind,
+  dayTotals,
+  exitTypeOf,
   extremeDays,
+  fmtClock12,
   fmtIsoDay,
   fmtIsoShort,
   fmtIsoTick,
+  fmtLegTime,
+  gateBadge,
   groupTrades,
+  legsOf,
   MAX_STRATEGIES,
   monthCalendars,
   niceAxis,
   parseAmount,
   ringAmount,
+  roleLabel,
+  saveIgnored,
+  saveOutcome,
   strategyRows,
   tradesToCsv,
   type BacktestForm,
   type DayRow,
+  type LegRow,
   type StrategyRun,
   type TradeRow,
 } from './strategyBacktest'
@@ -49,6 +59,28 @@ const trade = (patch: Partial<TradeRow> = {}): TradeRow => ({
   ...patch,
 })
 
+const leg = (patch: Partial<LegRow> = {}): LegRow => ({
+  symbol: 'NIFTY26N0322500CE',
+  underlying: 'NIFTY',
+  instrument: 'OPTION',
+  expiry: '2026-11-03',
+  strike: 22500,
+  option_type: 'CE',
+  action: 'SELL',
+  role: 'short',
+  quantity: 75,
+  entry_time: '2025-05-20T09:20:00',
+  exit_time: '2025-05-20T10:05:00',
+  entry_price: 150,
+  exit_price: 100,
+  gross_pnl: 3750,
+  slippage_cost: 20,
+  brokerage_cost: 10,
+  net_pnl: 3720,
+  exit_type: 'TARGET_1',
+  ...patch,
+})
+
 describe('parseAmount', () => {
   it('accepts plain, grouped and rupee-prefixed numbers', () => {
     expect(parseAmount('1,00,000')).toBe(100000)
@@ -73,8 +105,21 @@ describe('buildRequest', () => {
         slippage: { mode: 'default', value: 0 },
         initial_capital: 0,
         risk_stack_enabled: true,
+        persist: false,
       },
     })
+  })
+
+  it('asks for a saved run only on request, and only with the default slippage', () => {
+    expect(buildRequest(form({ persist: true }), TODAY)).toMatchObject({ ok: true, request: { persist: true } })
+
+    const refused = ['none', 'percent', 'points'] as const
+    for (const slippage of refused) {
+      const r = buildRequest(form({ persist: true, slippage, slippageValue: '0.1' }), TODAY)
+      expect(r).toMatchObject({ ok: false, errors: [expect.stringContaining('saved run must use the default slippage')] })
+      // The same slippage is fine for a dry run.
+      expect(buildRequest(form({ persist: false, slippage, slippageValue: '0.1' }), TODAY)).toMatchObject({ ok: true, request: { persist: false } })
+    }
   })
 
   it('requires a strategy and caps the selection', () => {
@@ -134,6 +179,27 @@ describe('formatting', () => {
     expect(fmtIsoDay(null)).toBe('—')
     expect(fmtIsoShort('2025-12-31')).toBe('31 Dec')
     expect(fmtIsoTick('2025-05-20')).toBe('20 May 25')
+  })
+
+  it('shows clock times on a 12-hour dial read straight off the string', () => {
+    expect(fmtClock12('2025-05-20T09:20:00')).toBe('09:20 AM')
+    expect(fmtClock12('2025-05-20T13:27:00')).toBe('01:27 PM')
+    expect(fmtClock12('2025-05-20T00:05:00')).toBe('12:05 AM')
+    expect(fmtClock12('2025-05-20T12:00:00')).toBe('12:00 PM')
+    expect(fmtClock12('2025-05-20 15:25:00')).toBe('03:25 PM')
+    expect(fmtClock12('2025-05-20')).toBe('—')
+    expect(fmtClock12(null)).toBe('—')
+  })
+
+  it('adds the date to a time that falls on another day than the exit', () => {
+    expect(fmtLegTime('2025-05-20T09:20:00', '2025-05-20')).toBe('09:20 AM')
+    expect(fmtLegTime('2025-05-16T14:05:00', '2025-05-20')).toBe('16 May 02:05 PM')
+  })
+
+  it('shows only the date for a midnight stamp, which is how daily bars arrive', () => {
+    expect(fmtLegTime('2026-07-01T00:00:00', '2026-07-31')).toBe('01 Jul')
+    expect(fmtLegTime('2026-07-31T00:00:00', '2026-07-31')).toBe('31 Jul')
+    expect(fmtLegTime('2026-07-31', '2026-07-31')).toBe('31 Jul')
   })
 
   it('prefills the custom range with the month ending yesterday', () => {
@@ -267,6 +333,60 @@ describe('groupTrades', () => {
   })
 })
 
+describe('legsOf', () => {
+  it('lists the contracts the server sent', () => {
+    const legs = [leg(), leg({ symbol: 'NIFTY26N0323000CE', action: 'BUY', role: 'hedge', strike: 23000 })]
+    expect(legsOf(trade({ legs }))).toBe(legs)
+  })
+
+  it('treats a trade from an older server as one plain position', () => {
+    const t = trade({ symbol: 'TCS', action: 'SELL', exit_reason: 'SL' })
+    expect(legsOf(t)).toEqual([
+      {
+        symbol: 'TCS',
+        underlying: 'TCS',
+        instrument: 'OTHER',
+        expiry: null,
+        strike: null,
+        option_type: null,
+        action: 'SELL',
+        role: 'position',
+        quantity: 50,
+        entry_time: '2025-05-20T09:20:00',
+        exit_time: '2025-05-20T10:05:00',
+        entry_price: 100,
+        exit_price: 110,
+        gross_pnl: 500,
+        slippage_cost: 30,
+        brokerage_cost: 20,
+        net_pnl: 450,
+        exit_type: 'SHORT_SL',
+      },
+    ])
+    expect(legsOf(trade({ legs: [] }))).toHaveLength(1)
+  })
+
+  it('names the exit the way a broker terminal does', () => {
+    expect(exitTypeOf({ exit_type: 'TARGET_2', exit_reason: 'TARGET_2', action: 'BUY' })).toBe('TARGET_2')
+    expect(exitTypeOf({ exit_reason: 'SL', action: 'BUY' })).toBe('LONG_SL')
+    expect(exitTypeOf({ exit_reason: 'SL', action: 'SELL' })).toBe('SHORT_SL')
+    expect(exitTypeOf({ exit_reason: 'CUTOFF', action: 'SELL' })).toBe('SQUAREOFF')
+    expect(exitTypeOf({ exit_reason: 'trailing_sl', action: 'BUY' })).toBe('TRAILING_SL')
+    expect(exitTypeOf({ exit_reason: '', action: 'BUY' })).toBe('')
+  })
+
+  it('labels the role of each leg of a structure', () => {
+    expect([roleLabel('short'), roleLabel('hedge'), roleLabel('long'), roleLabel('position')]).toEqual(['Short', 'Hedge', 'Long', ''])
+  })
+
+  it('totals a day from its trades, counting every contract', () => {
+    const spread = trade({ gross_pnl: 300.004, net_pnl: 258.1, slippage_cost: 12.003, brokerage_cost: 30, legs: [leg(), leg({ role: 'hedge', action: 'BUY' })] })
+    const single = trade({ gross_pnl: 100, net_pnl: 90, slippage_cost: 4, brokerage_cost: 6 })
+    expect(dayTotals([spread, single])).toEqual({ positions: 3, gross: 400, slippage: 16, brokerage: 36, net: 348.1 })
+    expect(dayTotals([])).toEqual({ positions: 0, gross: 0, slippage: 0, brokerage: 0, net: 0 })
+  })
+})
+
 describe('strategyRows', () => {
   const run = (id: string): StrategyRun => ({ strategy_id: id, class_name: id, segment: 'EQ', timeframe: '5m', symbols: [], approved: null, reason: null, metrics: {}, symbols_with_data: 0, error: null })
 
@@ -277,6 +397,35 @@ describe('strategyRows', () => {
     )
     expect(rows[0]).toMatchObject({ id: 'alpha', trades: 4, net: 50, wins: 1, losses: 2, winPct: 25 })
     expect(rows[1]).toMatchObject({ id: 'beta', trades: 0, net: 0, winPct: null })
+  })
+})
+
+describe('saved-run outcome', () => {
+  it('words the gate as a prediction for a dry run and as an outcome for a saved one', () => {
+    expect(gateBadge({ approved: true }, false)).toMatchObject({ label: 'would pass', tone: 'pos' })
+    expect(gateBadge({ approved: false }, false)).toMatchObject({ label: 'would fail', tone: 'neg' })
+    expect(gateBadge({ approved: false, promoted: false }, true)).toMatchObject({ label: 'rejected', tone: 'neg' })
+    expect(gateBadge({ approved: true, promoted: false }, true)).toMatchObject({ label: 'approved', tone: 'pos' })
+    expect(gateBadge({ approved: true, promoted: true }, true)).toMatchObject({ label: 'approved · promoted', tone: 'pos' })
+    expect(gateBadge({ approved: true }, true)).toMatchObject({ label: 'approved' })
+  })
+
+  it('shows no verdict when the run reached none', () => {
+    expect(gateBadge({ approved: null }, false)).toBeNull()
+    expect(gateBadge({ approved: null }, true)).toBeNull()
+  })
+
+  it('counts what a saved run stored and promoted, ignoring strategies that failed', () => {
+    expect(saveOutcome([{ result_id: 'a', promoted: true }, { result_id: 'b', promoted: false }, { result_id: null, promoted: false }, {}])).toEqual({ saved: 2, promoted: 1 })
+    expect(saveOutcome([])).toEqual({ saved: 0, promoted: 0 })
+  })
+
+  it('notices a server that ignored the request to save', () => {
+    const answered = (persist?: boolean) => ({ request: { period: '1Y', start_date: '2025-01-01', end_date: '2025-12-31', slippage: { mode: 'default' as const, value: 0 }, initial_capital: 0, risk_stack_enabled: true, persist } })
+    expect(saveIgnored({ persist: true }, answered())).toBe(true)
+    expect(saveIgnored({ persist: true }, answered(false))).toBe(true)
+    expect(saveIgnored({ persist: true }, answered(true))).toBe(false)
+    expect(saveIgnored({ persist: false }, answered())).toBe(false)
   })
 })
 
@@ -298,11 +447,23 @@ describe('csv', () => {
     expect(csvCell(null)).toBe('')
   })
 
-  it('writes trades with a header, CRLF rows and spaced timestamps', () => {
-    const lines = tradesToCsv([trade({ exit_reason: 'stop, trailing' })]).split('\r\n')
-    expect(lines[0]).toBe('Date,Strategy,Symbol,Side,Quantity,Entry time,Exit time,Entry price,Exit price,Gross P&L,Slippage,Brokerage,Net P&L,Exit reason')
-    expect(lines[1]).toBe('2025-05-20,alpha,NIFTY,BUY,50,2025-05-20 09:20:00,2025-05-20 10:05:00,100,110,500,30,20,450,"stop, trailing"')
-    expect(lines[2]).toBe('')
+  it('writes one CSV row per contract with a header, CRLF rows and spaced timestamps', () => {
+    const spread = trade({
+      symbol: 'NIFTY_ATM_CE_CREDIT_SPREAD',
+      action: 'SELL',
+      exit_reason: 'stop, trailing',
+      legs: [leg({ exit_type: 'SHORT_SL' }), leg({ symbol: 'NIFTY26N0323000CE', action: 'BUY', role: 'hedge', strike: 23000, entry_price: 30, exit_price: 45, gross_pnl: 1125, net_pnl: 1100, slippage_cost: 15, brokerage_cost: 10, exit_type: 'SHORT_SL' })],
+    })
+    const lines = tradesToCsv([spread]).split('\r\n')
+    expect(lines[0]).toBe('Date,Strategy,Trade,Symbol,Underlying,Expiry,Strike,Option type,Role,Transaction,Quantity,Entry time,Exit time,Entry price,Exit price,Gross P&L,Slippage,Brokerage,Net P&L,Exit type,Exit reason')
+    expect(lines[1]).toBe('2025-05-20,alpha,NIFTY_ATM_CE_CREDIT_SPREAD,NIFTY26N0322500CE,NIFTY,2026-11-03,22500,CE,short,SELL,75,2025-05-20 09:20:00,2025-05-20 10:05:00,150,100,3750,20,10,3720,SHORT_SL,"stop, trailing"')
+    expect(lines[2]).toBe('2025-05-20,alpha,NIFTY_ATM_CE_CREDIT_SPREAD,NIFTY26N0323000CE,NIFTY,2026-11-03,23000,CE,hedge,BUY,75,2025-05-20 09:20:00,2025-05-20 10:05:00,30,45,1125,15,10,1100,SHORT_SL,"stop, trailing"')
+    expect(lines[3]).toBe('')
+  })
+
+  it('still exports trades from an older server, one row each', () => {
+    const lines = tradesToCsv([trade()]).split('\r\n')
+    expect(lines[1]).toBe('2025-05-20,alpha,NIFTY,NIFTY,NIFTY,,,,position,BUY,50,2025-05-20 09:20:00,2025-05-20 10:05:00,100,110,500,30,20,450,TARGET,target')
   })
 
   it('writes the daily series', () => {

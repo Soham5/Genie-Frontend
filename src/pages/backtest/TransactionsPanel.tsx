@@ -1,65 +1,100 @@
 import { useEffect, useId, useMemo, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { ChevronDown, Download, Printer } from 'lucide-react'
-import { Badge, Empty, Panel, Seg } from '@/components/ui/Panel'
+import { Empty, Panel, Seg } from '@/components/ui/Panel'
 import { SideChip } from '@/components/ui/bits'
 import { downloadText } from '@/lib/download'
-import { fmtINR, fmtNum, pnlTone, prettyEvent, prettyStrategy } from '@/lib/format'
+import { fmtINR, fmtNum, pnlTone, prettyStrategy } from '@/lib/format'
 import { clsx } from '@/lib/clsx'
-import { csvFilename, fmtIsoDay, fmtIsoShort, groupTrades, tradesToCsv, type DayGroup, type StrategyBacktestResponse, type TradeRow } from '@/lib/strategyBacktest'
+import { csvFilename, dayTotals, fmtIsoDay, fmtLegTime, groupTrades, legsOf, roleLabel, tradesToCsv, type DayGroup, type LegRow, type StrategyBacktestResponse, type TradeRow } from '@/lib/strategyBacktest'
 
 const PAGE = 50
 type Order = 'asc' | 'desc'
 
-/** Time of day, with the date added when a trade was entered on an earlier day than it exited. */
-function when(iso: string, exitDay: string): string {
-  const time = iso.slice(11, 16)
-  return iso.slice(0, 10) === exitDay ? time : `${fmtIsoShort(iso)} ${time}`
+const inr = (n: number, sign = false) => fmtINR(n, { sign, decimals: true })
+
+/** "NIFTY 22500 CE · expires 03 Nov 2026" for an option contract. */
+function contractTitle(l: LegRow): string | undefined {
+  if (l.instrument !== 'OPTION' || !l.expiry) return undefined
+  const strike = l.strike == null ? '' : ` ${fmtNum(l.strike, Number.isInteger(l.strike) ? 0 : 2)}`
+  return `${l.underlying}${strike} ${l.option_type ?? ''} · expires ${fmtIsoDay(l.expiry)}`.replace(/\s+/g, ' ')
+}
+
+function LegRowView({ trade, leg, day }: { trade: TradeRow; leg: LegRow; day: string }) {
+  const role = roleLabel(leg.role)
+  return (
+    <tr>
+      <td className="sb-sym">
+        <span className="num sb-sym__name" title={contractTitle(leg)}>{leg.symbol}</span>
+        <span className="muted sb-sym__sub" title={trade.strategy_id}>
+          {prettyStrategy(trade.strategy_id)}
+          {role && ` · ${role}`}
+        </span>
+      </td>
+      <td className="r num">{fmtNum(leg.quantity, 0)}</td>
+      <td className="sb-px">
+        <span><span className="muted">Price:</span> <span className="num">{fmtNum(leg.entry_price)}</span></span>
+        <span><span className="muted">Time:</span> <span className="num">{fmtLegTime(leg.entry_time, day)}</span></span>
+      </td>
+      <td className="sb-px">
+        <span><span className="muted">Price:</span> <span className="num">{fmtNum(leg.exit_price)}</span></span>
+        <span><span className="muted">Time:</span> <span className="num">{fmtLegTime(leg.exit_time, day)}</span></span>
+      </td>
+      <td
+        className={clsx('r num', pnlTone(leg.net_pnl))}
+        title={`Gross ${inr(leg.gross_pnl)} · Slippage ${inr(leg.slippage_cost)} · Brokerage ${inr(leg.brokerage_cost)}`}
+      >
+        <strong>{inr(leg.net_pnl, true)}</strong>
+        <span className="muted sb-sym__sub">Gross {inr(leg.gross_pnl, true)}</span>
+      </td>
+      <td><SideChip side={leg.action} /></td>
+      <td><span className="sb-exit">{leg.exit_type || '—'}</span></td>
+    </tr>
+  )
 }
 
 function TradeTable({ trades, day }: { trades: TradeRow[]; day: string }) {
   if (!trades.length) return <p className="sb-note" style={{ padding: '8px 14px' }}>No trade details for this day.</p>
+  const totals = dayTotals(trades)
   return (
-    <div className="tbl-wrap">
-      <table className="tbl tbl--dense">
-        <thead>
-          <tr>
-            <th>Strategy</th>
-            <th>Symbol</th>
-            <th>Side</th>
-            <th className="r">Qty</th>
-            <th>Entry</th>
-            <th>Exit</th>
-            <th className="r">Entry ₹</th>
-            <th className="r">Exit ₹</th>
-            <th className="r">Gross</th>
-            <th className="r">Costs</th>
-            <th className="r">Net</th>
-            <th>Exit reason</th>
-          </tr>
-        </thead>
-        <tbody>
-          {trades.map((t, i) => (
-            <tr key={`${t.strategy_id}-${t.symbol}-${t.entry_time}-${i}`}>
-              <td title={t.strategy_id}>{prettyStrategy(t.strategy_id)}</td>
-              <td className="num">{t.symbol}</td>
-              <td><SideChip side={t.action} /></td>
-              <td className="r num">{fmtNum(t.quantity, 0)}</td>
-              <td className="num muted">{when(t.entry_time, day)}</td>
-              <td className="num muted">{when(t.exit_time, day)}</td>
-              <td className="r num">{fmtNum(t.entry_price)}</td>
-              <td className="r num">{fmtNum(t.exit_price)}</td>
-              <td className={clsx('r num', pnlTone(t.gross_pnl))}>{fmtINR(t.gross_pnl, { sign: true, decimals: true })}</td>
-              <td className="r num muted" title={`Slippage ${fmtINR(t.slippage_cost, { decimals: true })} · Brokerage ${fmtINR(t.brokerage_cost, { decimals: true })}`}>
-                {fmtINR(t.slippage_cost + t.brokerage_cost, { decimals: true })}
-              </td>
-              <td className={clsx('r num', pnlTone(t.net_pnl))}><strong>{fmtINR(t.net_pnl, { sign: true, decimals: true })}</strong></td>
-              <td><Badge tone="outline">{prettyEvent(t.exit_reason || '—')}</Badge></td>
+    <>
+      <div className="tbl-wrap">
+        <table className="tbl tbl--dense sb-legs">
+          <thead>
+            <tr>
+              <th>Symbol</th>
+              <th className="r">Quantity</th>
+              <th>Entry</th>
+              <th>Exit</th>
+              <th className="r">Profit/Loss</th>
+              <th>Transaction</th>
+              <th>Exit Type</th>
             </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
+          </thead>
+          {trades.map((t, i) => {
+            const legs = legsOf(t)
+            return (
+              // One <tbody> per trade: the legs of a spread or strangle stay together.
+              <tbody key={`${t.strategy_id}-${t.symbol}-${t.entry_time}-${t.exit_time}-${i}`} className={clsx(legs.length > 1 && 'sb-legs__multi')}>
+                {legs.map((l, j) => (
+                  <LegRowView key={`${l.symbol}-${l.role}-${j}`} trade={t} leg={l} day={day} />
+                ))}
+              </tbody>
+            )
+          })}
+        </table>
+      </div>
+      <p className="sb-txn__foot">
+        <span>
+          {totals.positions} {totals.positions === 1 ? 'position' : 'positions'}
+        </span>
+        <span title={`Slippage ${inr(totals.slippage)} · Brokerage ${inr(totals.brokerage)}`}>
+          Gross <strong className={clsx('num', pnlTone(totals.gross))}>{inr(totals.gross, true)}</strong>
+          {' − '}Costs <strong className="num">{inr(totals.slippage + totals.brokerage)}</strong>
+          {' = '}Net <strong className={clsx('num', pnlTone(totals.net))}>{inr(totals.net, true)}</strong>
+        </span>
+      </p>
+    </>
   )
 }
 
@@ -100,6 +135,7 @@ export function TransactionsPanel({ report }: { report: StrategyBacktestResponse
     return order === 'asc' ? g : g.reverse()
   }, [daily, trades, order])
   const rows = printing ? groups : groups.slice(0, visible)
+  const hasOptions = useMemo(() => trades.some((t) => legsOf(t).some((l) => l.instrument === 'OPTION')), [trades])
 
   useEffect(() => {
     const done = () => {
@@ -133,7 +169,7 @@ export function TransactionsPanel({ report }: { report: StrategyBacktestResponse
     <Panel
       className="sb-transactions"
       title="Transaction Details"
-      sub={`${trades.length} ${trades.length === 1 ? 'trade' : 'trades'} across ${daily.length} trading ${daily.length === 1 ? 'day' : 'days'}, grouped by the day they closed.`}
+      sub={`${trades.length} ${trades.length === 1 ? 'trade' : 'trades'} across ${daily.length} trading ${daily.length === 1 ? 'day' : 'days'}, grouped by the day they closed. Each trade lists the contracts it was made of.`}
       actions={
         <>
           <button type="button" className="btn" disabled={!trades.length} onClick={() => downloadText(csvFilename('trades', request), tradesToCsv(trades))}>
@@ -154,6 +190,12 @@ export function TransactionsPanel({ report }: { report: StrategyBacktestResponse
           Net P&amp;L {fmtINR(summary.net_pnl, { decimals: true })} · {summary.total_trades} trades · {summary.trading_days} trading days
         </p>
       </div>
+
+      {hasOptions && (
+        <p className="sb-note sb-txn__model">
+          Contract prices are modelled around each trade’s simulated net premium; they are not historical option quotes.
+        </p>
+      )}
 
       {groups.length === 0 ? (
         <Empty title="No transactions">No trades closed in this range.</Empty>

@@ -47,8 +47,14 @@ export function useApi<T>(path: string, { params, poll, enabled = true }: UseApi
 
     let alive = true
     let ctl: AbortController | null = null
+    // A fetch skipped while hidden (first load or a refresh()) is retried when the tab returns, even without polling.
+    let skipped = false
     const run = async () => {
-      if (document.visibilityState === 'hidden') return
+      if (document.visibilityState === 'hidden') {
+        skipped = true
+        return
+      }
+      skipped = false
       ctl?.abort()
       ctl = new AbortController()
       try {
@@ -63,7 +69,7 @@ export function useApi<T>(path: string, { params, poll, enabled = true }: UseApi
     void run()
     const id = poll ? setInterval(run, poll) : null
     const onVisible = () => {
-      if (document.visibilityState === 'visible' && poll) void run()
+      if (document.visibilityState === 'visible' && (poll || skipped)) void run()
     }
     document.addEventListener('visibilitychange', onVisible)
     return () => {

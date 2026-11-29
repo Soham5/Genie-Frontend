@@ -3,6 +3,7 @@ import { Download, LoaderCircle, Play, X } from 'lucide-react'
 import { ActionMenu, MultiSelect, type MenuItem, type MultiOption } from '@/components/ui/Dropdown'
 import { Callout, InfoTip, Panel, Seg } from '@/components/ui/Panel'
 import { prettyStrategy } from '@/lib/format'
+import { clsx } from '@/lib/clsx'
 import {
   MAX_STRATEGIES,
   RANGE_OPTIONS,
@@ -33,6 +34,9 @@ const SLIPPAGE_NOTE: Record<SlippageMode, string> = {
   points: 'Price points per unit, charged on every fill.',
 }
 
+const SAVE_HELP =
+  'Stores each strategy’s result under Stored Results and applies the approval gate: a pending strategy that passes becomes approved. Strategies in any other status are never changed.'
+
 export function ConfigPanel({ form, onChange, options, optionsLoading, optionsFailed, running, onRun, downloads, errors }: {
   form: BacktestForm
   onChange: (patch: Partial<BacktestForm>) => void
@@ -47,6 +51,13 @@ export function ConfigPanel({ form, onChange, options, optionsLoading, optionsFa
   const today = localIsoDate()
   const needsValue = form.slippage === 'percent' || form.slippage === 'points'
   const capital = parseAmount(form.initialCapital)
+  // The API only stores runs that use the engine's own slippage model.
+  const canSave = form.slippage === 'default'
+  const saveNote = !canSave
+    ? 'A saved run always uses the default slippage. Switch Slippage back to Default to save.'
+    : form.persist
+      ? `A pending strategy that passes the approval gate becomes approved; other statuses never change.${capital && capital > 0 ? '' : ' Set an initial capital to also store the trades and KPIs.'}`
+      : 'Off: a dry run that stores nothing and changes no strategy.'
 
   return (
     <Panel
@@ -115,7 +126,12 @@ export function ConfigPanel({ form, onChange, options, optionsLoading, optionsFa
 
         <Field label="Slippage" help="Cost of getting filled away from the signal price. Applied on entry and on exit, per unit traded.">
           <div className="sb-line">
-            <Seg label="Slippage" value={form.slippage} options={SLIPPAGE_OPTIONS} onChange={(slippage) => onChange({ slippage })} />
+            <Seg
+              label="Slippage"
+              value={form.slippage}
+              options={SLIPPAGE_OPTIONS}
+              onChange={(slippage) => onChange({ slippage, ...(slippage !== 'default' && form.persist ? { persist: false } : {}) })}
+            />
             <input
               className="input num sb-value"
               inputMode="decimal"
@@ -150,6 +166,14 @@ export function ConfigPanel({ form, onChange, options, optionsLoading, optionsFa
           <p className="sb-note">Applied to each strategy separately, not shared across them.</p>
         </Field>
 
+        <Field label="Save Run" help={SAVE_HELP}>
+          <label className={clsx('sb-check', !canSave && 'sb-check--off')}>
+            <input type="checkbox" checked={form.persist} disabled={!canSave} onChange={(e) => onChange({ persist: e.target.checked })} />
+            Save this run to Stored Results
+          </label>
+          <p className="sb-note">{saveNote}</p>
+        </Field>
+
         {errors.length > 0 && (
           <Callout tone="warn" title="Check the form.">
             {errors.join(' ')}
@@ -157,7 +181,11 @@ export function ConfigPanel({ form, onChange, options, optionsLoading, optionsFa
         )}
 
         <div className="sb-actions">
-          <div className="sb-actions__note">Dry run: nothing is saved and no strategy status changes.</div>
+          <div className="sb-actions__note">
+            {form.persist
+              ? 'Saved run: results are stored, and a pending strategy that passes the approval gate becomes approved.'
+              : 'Dry run: nothing is saved and no strategy status changes.'}
+          </div>
           <div className="row">
             <ActionMenu label="Download Trades" icon={<Download size={14} />} items={downloads} disabled={downloads.every((d) => d.disabled)} align="right" />
             <button type="submit" className="btn btn--primary" disabled={running || form.strategyIds.length === 0}>

@@ -1,4 +1,4 @@
-import { useId, useState } from 'react'
+import { useCallback, useId, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useApiState } from '@/api/ApiProvider'
 import { Callout, PageHead } from '@/components/ui/Panel'
@@ -15,6 +15,9 @@ export default function BacktestLab() {
   // Tabs stay mounted once opened so a form, a result or a run in flight survives switching; the stored runs load on first visit.
   const [storedOpened, setStoredOpened] = useState(false)
   const [running, setRunning] = useState(false)
+  // Bumped when a run is saved, so the Stored Results tab reloads even though it stays mounted.
+  const [saves, setSaves] = useState(0)
+  const onSaved = useCallback(() => setSaves((n) => n + 1), [])
 
   const select = (next: Tab) => {
     setTab(next)
@@ -48,11 +51,11 @@ export default function BacktestLab() {
         ]}
       />
       <TabPanel id={id} value="run" active={tab === 'run'}>
-        <StrategyBacktest onRunningChange={setRunning} />
+        <StrategyBacktest onRunningChange={setRunning} onSaved={onSaved} />
       </TabPanel>
       {storedOpened && (
         <TabPanel id={id} value="stored" active={tab === 'stored'}>
-          <StoredBacktests />
+          <StoredBacktests reloadKey={saves} />
         </TabPanel>
       )}
     </>

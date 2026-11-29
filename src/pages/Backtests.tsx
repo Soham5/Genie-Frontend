@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Bar, BarChart, CartesianGrid, Cell, ReferenceLine, ResponsiveContainer, Scatter, ScatterChart, Tooltip, XAxis, YAxis, ZAxis } from 'recharts'
 import { RefreshCw } from 'lucide-react'
 import { useApi } from '@/api/useApi'
@@ -34,8 +34,11 @@ const flagsOf = (r: Run) =>
 
 const isImplausible = (r: Run) => flagsOf(r).some((f) => f.key === 'implausible')
 
-/** The "Stored Results" tab of Backtest Lab: runs the API has saved, with their gate verdicts and run history. */
-export default function StoredBacktests() {
+/**
+ * The "Stored Results" tab of Backtest Lab: runs the API has saved, with their gate verdicts and run history.
+ * `reloadKey` changes whenever a run is saved from the other tab, which reloads the list while this tab stays mounted.
+ */
+export default function StoredBacktests({ reloadKey = 0 }: { reloadKey?: number }) {
   const api = useApiState()
   const list = useApi<{ count: number; results: RunSummary[] }>('/backtest/results', { enabled: api.status !== 'unconfigured' })
   const [view, setView] = useState<View>('latest')
@@ -43,6 +46,14 @@ export default function StoredBacktests() {
 
   const strategyIds = useMemo(() => [...new Set((list.data?.results ?? []).map((r) => r.strategy_id))], [list.data])
   const details = useBacktestDetails(strategyIds)
+
+  const seenKey = useRef(reloadKey)
+  useEffect(() => {
+    if (seenKey.current === reloadKey) return
+    seenKey.current = reloadKey
+    list.refresh()
+    details.refresh()
+  }, [reloadKey, list, details])
 
   const allRuns = useMemo<Run[]>(() => {
     const byId = new Map<string, RunDetail>()
