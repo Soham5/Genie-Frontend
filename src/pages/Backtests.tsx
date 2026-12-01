@@ -271,7 +271,7 @@ export default function StoredBacktests({ reloadKey = 0 }: { reloadKey?: number 
 
             <p className="muted" style={{ fontSize: 12, margin: 0 }}>
               The API reports each run's metrics but not whether the price history was real or simulated, so treat results as research output and validate before allocating capital.
-              Walk-forward and Monte-Carlo runs are POST-only endpoints; their output isn't stored for retrieval, so it isn't shown here.
+              The API's read endpoints don't return Monte-Carlo output or walk-forward verdicts, so they aren't shown here; a walk-forward run's train and test periods do appear above as ordinary runs.
             </p>
           </>
         )}

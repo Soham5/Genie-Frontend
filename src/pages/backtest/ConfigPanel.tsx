@@ -15,7 +15,7 @@ import {
   type SlippageMode,
 } from '@/lib/strategyBacktest'
 
-function Field({ label, help, children }: { label: string; help?: string; children: ReactNode }) {
+export function Field({ label, help, children }: { label: string; help?: string; children: ReactNode }) {
   return (
     <div className="sb-field">
       <div className="sb-field__label">

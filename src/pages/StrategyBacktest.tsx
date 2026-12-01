@@ -1,9 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useLocation } from 'react-router-dom'
-import { FileSpreadsheet, LoaderCircle, Square } from 'lucide-react'
+import { FileSpreadsheet } from 'lucide-react'
 import { ApiError, apiPost } from '@/api/client'
-import { useApi } from '@/api/useApi'
-import { useApiState } from '@/api/ApiProvider'
+import type { ApiResult } from '@/api/useApi'
 import { ApiErrorNote } from '@/components/ui/ApiErrorNote'
 import type { MenuItem, MultiOption } from '@/components/ui/Dropdown'
 import { Callout, Empty, Panel } from '@/components/ui/Panel'
@@ -26,13 +25,14 @@ import { CalendarPanel } from './backtest/CalendarPanel'
 import { ConfigPanel } from './backtest/ConfigPanel'
 import { EquityPanel } from './backtest/EquityPanel'
 import { ExtremeDaysPanel } from './backtest/ExtremeDaysPanel'
+import { RunningPanel } from './backtest/RunningPanel'
 import { StrategyTable } from './backtest/StrategyTable'
 import { SummaryCards } from './backtest/SummaryCards'
 import { TransactionsPanel } from './backtest/TransactionsPanel'
 import type { StrategyCfg } from './StrategyDrawer'
 import './StrategyBacktest.css'
 
-interface StrategiesPayload {
+export interface StrategiesPayload {
   count: number
   strategies: Record<string, StrategyCfg>
 }
@@ -73,44 +73,14 @@ function describeRunError(error: ApiError): { tone: 'warn' | 'neg'; title: strin
   }
 }
 
-const clock = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
-
-function RunningPanel({ count, persist, onCancel }: { count: number; persist: boolean; onCancel: () => void }) {
-  const [seconds, setSeconds] = useState(0)
-  useEffect(() => {
-    const started = Date.now()
-    const id = window.setInterval(() => setSeconds(Math.floor((Date.now() - started) / 1000)), 500)
-    return () => window.clearInterval(id)
-  }, [])
-
-  return (
-    <Panel className="sb-scroll-target" title="Running backtest">
-      <div className="sb-running" role="status" aria-live="polite">
-        <LoaderCircle size={26} className="sb-spin" />
-        <div className="grow">
-          <strong>
-            Simulating {count} {count === 1 ? 'strategy' : 'strategies'}…
-          </strong>
-          <p className="muted">Every trading day is replayed bar by bar, so long ranges and many strategies can take a few minutes.</p>
-        </div>
-        <span className="num muted" aria-label="Elapsed time">{clock(seconds)}</span>
-        <button type="button" className="btn" onClick={onCancel}>
-          <Square size={13} /> Cancel
-        </button>
-      </div>
-      <p className="sb-note">
-        {persist
-          ? 'Cancelling only stops waiting for the answer; the server may still finish the run, save it and promote strategies.'
-          : 'Cancelling only stops waiting for the answer; the server may still finish the run.'}
-      </p>
-    </Panel>
-  )
-}
-
-export default function StrategyBacktest({ onRunningChange, onSaved }: { onRunningChange?: (running: boolean) => void; onSaved?: () => void }) {
-  const api = useApiState()
+export default function StrategyBacktest({ strategies, onRunningChange, onSaved }: {
+  /** The strategy list, loaded once by Backtest Lab and shared with the Walk-Forward tab. */
+  strategies: ApiResult<StrategiesPayload>
+  onRunningChange?: (running: boolean) => void
+  /** Called after a saved run; the owner refreshes the strategy list (a promotion changes statuses) and Stored Results. */
+  onSaved?: () => void
+}) {
   const loc = useLocation()
-  const strategies = useApi<StrategiesPayload>('/strategies', { enabled: api.status !== 'unconfigured' })
 
   const [form, setForm] = useState<BacktestForm>(() => ({ ...DEFAULT_FORM, strategyIds: preselected(loc.state) }))
   const [errors, setErrors] = useState<string[]>([])
@@ -156,7 +126,6 @@ export default function StrategyBacktest({ onRunningChange, onSaved }: { onRunni
     setErrors([])
   }, [])
 
-  const refreshStrategies = strategies.refresh
   const start = useCallback(async () => {
     if (inflight.current) return
     const built = buildRequest(form, localIsoDate())
@@ -173,17 +142,13 @@ export default function StrategyBacktest({ onRunningChange, onSaved }: { onRunni
       if (inflight.current !== ctl) return
       inflight.current = null
       setRun({ kind: 'done', report: result, ignored: saveIgnored(built.request, result) })
-      if (result.request.persist === true) {
-        // New stored results, and possibly promoted strategies, make both the picker's statuses and the Stored Results tab stale.
-        refreshStrategies()
-        onSaved?.()
-      }
+      if (result.request.persist === true) onSaved?.()
     } catch (e) {
       if (inflight.current !== ctl) return
       inflight.current = null
       setRun({ kind: 'error', error: e instanceof ApiError ? e : new ApiError(0, e instanceof Error ? e.message : 'The request failed.') })
     }
-  }, [form, onSaved, refreshStrategies])
+  }, [form, onSaved])
 
   const cancel = useCallback(() => {
     inflight.current?.abort()
@@ -233,7 +198,19 @@ export default function StrategyBacktest({ onRunningChange, onSaved }: { onRunni
         </Panel>
       )}
 
-      {run.kind === 'running' && <RunningPanel count={run.count} persist={run.persist} onCancel={cancel} />}
+      {run.kind === 'running' && (
+        <RunningPanel
+          title="Running backtest"
+          headline={`Simulating ${run.count} ${run.count === 1 ? 'strategy' : 'strategies'}…`}
+          detail="Every trading day is replayed bar by bar, so long ranges and many strategies can take a few minutes."
+          note={
+            run.persist
+              ? 'Cancelling only stops waiting for the answer; the server may still finish the run, save it and promote strategies.'
+              : 'Cancelling only stops waiting for the answer; the server may still finish the run.'
+          }
+          onCancel={cancel}
+        />
+      )}
 
       {failure && (
         <div className="sb-scroll-target" ref={resultsRef}>
