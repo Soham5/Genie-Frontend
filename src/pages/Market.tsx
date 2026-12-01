@@ -8,6 +8,7 @@ import { Stat } from '@/components/ui/Stat'
 import { AXIS, ChartTooltip, GRID } from '@/components/charts/chartKit'
 import { fmtNum, fmtPct, pnlTone } from '@/lib/format'
 import { clsx } from '@/lib/clsx'
+import PremarketSection from './market/PremarketSection'
 import { ApiNote, clock, RefreshButton } from './ops/shared'
 
 interface ChainLeg { ltp: number; oi: number; change_oi: number; iv: number; volume: number }
@@ -85,7 +86,7 @@ export default function Market() {
     <>
       <PageHead
         title="Market"
-        sub="Index quotes and option-chain analytics from NSE public data via the Genie API."
+        sub="Index quotes, the premarket snapshot and option-chain analytics from NSE public data via the Genie API."
         actions={
           <>
             <Seg<IndexKey> label="Index" value={index} onChange={setIndex} options={INDICES.map((i) => ({ value: i.value, label: i.label }))} />
@@ -102,6 +103,8 @@ export default function Market() {
           {INDICES.map((i) => <QuoteTile key={i.value} label={i.label} name={i.quote} enabled={enabled} />)}
           <QuoteTile label="India VIX" name="INDIA VIX" enabled={enabled} />
         </div>
+
+        <PremarketSection enabled={enabled} />
 
         {base.error && !base.data ? <ApiNote error={base.error} what="the option chain" /> : !base.data ? <Skeleton height={240} /> : base.data.chain.length === 0 ? (
           <Callout tone="info" title="No option-chain data.">NSE data is disabled or unavailable on the Genie server, so there is nothing to show for {index}.</Callout>

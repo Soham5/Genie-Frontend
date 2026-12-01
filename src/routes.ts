@@ -15,7 +15,7 @@ export const ROUTES: RouteDef[] = [
   { path: '/positions', label: 'Positions', icon: Layers, primary: true, keywords: 'legs fno options basket mtm open payoff' },
   { path: '/trading', label: 'P&L', icon: TrendingUp, primary: true, keywords: 'profit loss blotter trades analytics realised' },
   { path: '/strategies', label: 'Strategies', icon: BarChart3, primary: true, keywords: 'scorecard catalog alpha' },
-  { path: '/market', label: 'Market', icon: LineChart, primary: true, keywords: 'vix pcr max pain option chain nse' },
+  { path: '/market', label: 'Market', icon: LineChart, primary: true, keywords: 'vix pcr max pain option chain nse premarket pre-open gap sentiment gift nifty breadth fno ban' },
   { path: '/risk', label: 'Risk', icon: ShieldAlert, primary: true, keywords: 'risk gate kill switch compliance circuit breaker' },
   { path: '/system', label: 'System Health', icon: Activity, primary: false, keywords: 'broker websocket scheduler runner health' },
   { path: '/backtests', label: 'Backtest Lab', icon: FlaskConical, primary: false, keywords: 'strategy backtest run simulate slippage equity curve drawdown calendar transactions csv stored results walk forward walkforward out-of-sample overfitting validation sharpe synthetic' },

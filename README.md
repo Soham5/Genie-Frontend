@@ -13,7 +13,7 @@ All paths are under `/api/v1`.
 | Positions | `/papertrade/pnl` (live legs and MTM), `/console/trades` (closed) |
 | P&L | `/console/trades` |
 | Strategies | `/console/trades`, `/papertrade/pnl` |
-| Market | `/market/index-quote/{name}`, `/market/option-chain/{index}` |
+| Market | `/market/index-quote/{name}`, `/market/option-chain/{index}`, `/market/premarket` |
 | Risk | `/risk/session`, `/risk/limits`, `/risk/status`, `/papertrade/risk-config`, `/papertrade/risk-stack`, `/recon/status`, `/recon/discrepancies` |
 | System | `/health`, `/health/websocket`, `/health/scheduler`, `/papertrade/runner`, `/live/runner` |
 | Backtest Lab · Strategy Backtest tab | `/strategies` (picker), `POST /backtest/strategy-backtest` (a dry run; saves only with **Save this run**) |
