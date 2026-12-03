@@ -23,7 +23,7 @@ export interface Cues {
   vixThreshold: number | null
   breadth: { advances: number | null; declines: number | null; signal: string }
   us: { signal: string; symbols: { symbol: string; changePct: number | null; color: string }[] }
-  singapore: { symbol: string | null; changePct: number | null; color: string }
+  singapore: { symbol: string | null; changePct: number | null; color: string; isProxy: boolean }
   hmm: { regime: string; highVolProb: number | null } | null
 }
 export interface Sentiment { label: string; score: number | null; votes: Record<string, number> }
@@ -64,7 +64,7 @@ export function readPremarket(raw: unknown): PremarketPayload | null {
 
   const cues = obj(raw.external_cues)
   const breadth = obj(cues.breadth)
-  const us = obj(cues.us_indices_15m)
+  const us = obj(cues.us_indices)
   const sg = obj(cues.singapore_nifty)
   const hmm = isObj(cues.hmm) ? cues.hmm : null
   const sent = obj(raw.sentiment)
@@ -87,14 +87,14 @@ export function readPremarket(raw: unknown): PremarketPayload | null {
       fnoBan: Array.isArray(raw.fno_ban_list) ? raw.fno_ban_list.filter((x): x is string => typeof x === 'string') : [],
       cues: {
         enabled: cues.enabled === true,
-        vixState: s(cues.vix_13_state),
-        vixThreshold: n(cues.vix_13_threshold),
+        vixState: s(cues.vix_stable_state),
+        vixThreshold: n(cues.vix_stable_threshold),
         breadth: { advances: n(breadth.advances), declines: n(breadth.declines), signal: s(breadth.signal) },
         us: {
           signal: s(us.signal),
           symbols: Object.entries(obj(us.symbols)).map(([symbol, row]) => ({ symbol, changePct: n(obj(row).change_pct), color: s(obj(row).color) })),
         },
-        singapore: { symbol: typeof sg.symbol === 'string' ? sg.symbol : null, changePct: n(sg.change_pct), color: s(sg.color) },
+        singapore: { symbol: typeof sg.symbol === 'string' ? sg.symbol : null, changePct: n(sg.change_pct), color: s(sg.color), isProxy: sg.is_proxy === true },
         hmm: hmm ? { regime: s(hmm.regime), highVolProb: n(hmm.high_vol_prob) } : null,
       },
       gaps: Object.entries(obj(raw.indices)).map(([key, v]) => {
@@ -243,10 +243,15 @@ export function cueRows(snap: PremarketSnapshot): CueRow[] {
   }
 
   const usReading = cues.us.symbols.length ? cues.us.symbols.map((x) => `${x.symbol} ${signed(x.changePct)}`).join(', ') : 'no symbols configured'
-  rows.push({ key: 'us_indices', label: 'US indices (15 min)', reading: usReading, vote: votes.us_indices ?? null })
+  rows.push({ key: 'us_indices', label: 'US indices (1 day)', reading: usReading, vote: votes.us_indices ?? null })
 
   const sg = cues.singapore
-  rows.push({ key: 'singapore_nifty', label: 'GIFT Nifty', reading: sg.symbol ? `${sg.symbol} ${signed(sg.changePct)}` : 'no data', vote: votes.singapore_nifty ?? null })
+  rows.push({
+    key: 'singapore_nifty',
+    label: 'GIFT Nifty',
+    reading: sg.symbol ? `${sg.symbol} ${signed(sg.changePct)}${sg.isProxy ? ' · proxy' : ''}` : 'no data',
+    vote: votes.singapore_nifty ?? null,
+  })
 
   const b = cues.breadth
   rows.push({

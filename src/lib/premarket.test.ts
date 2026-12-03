@@ -14,10 +14,10 @@ const RAW = {
   fno_ban_list: ['RBLBANK'],
   external_cues: {
     enabled: true,
-    vix_13_state: 'stable',
-    vix_13_threshold: 13,
+    vix_stable_state: 'stable',
+    vix_stable_threshold: 15,
     breadth: { advances: 1200, declines: 800, signal: 'bullish' },
-    us_indices_15m: { signal: 'green', symbols: { NASDAQ: { change_pct: 0.4, color: 'green' }, DOW: { change_pct: 0.2, color: 'green' } } },
+    us_indices: { signal: 'green', symbols: { NASDAQ: { change_pct: 0.4, color: 'green' }, DOW: { change_pct: 0.2, color: 'green' } } },
     singapore_nifty: { symbol: null, change_pct: null, color: 'unknown' },
   },
   indices: { NIFTY: { symbol: 'NIFTY', spot: 25900, prev_close: 25780, gap_pct: 0.465, gap_state: 'gap_up' } },
@@ -77,7 +77,15 @@ describe('cueRows', () => {
     expect(rows[0].reading).toBe('+0.47% vs previous close · gap up')
     expect(rows[1].reading).toBe('NASDAQ +0.40%, DOW +0.20%')
     expect(rows[2].reading).toBe('no data')
-    expect(rows[4].reading).toBe('at or below 13 threshold')
+    expect(rows[4].reading).toBe('at or below 15 threshold')
+  })
+
+  it('labels the US cue as daily and flags a proxy GIFT Nifty quote', () => {
+    const rows = cueRows(snap({ external_cues: { ...RAW.external_cues, singapore_nifty: { symbol: 'GIFTNIFTY 29-Dec-2026', change_pct: 0.82, color: 'green', is_proxy: false } } }))
+    expect(rows[1].label).toBe('US indices (1 day)')
+    expect(rows[2].reading).toBe('GIFTNIFTY 29-Dec-2026 +0.82%')
+    const proxy = cueRows(snap({ external_cues: { ...RAW.external_cues, singapore_nifty: { symbol: 'NIFTY29DEC26FUT', change_pct: -0.5, color: 'red', is_proxy: true } } }))
+    expect(proxy[2].reading).toBe('NIFTY29DEC26FUT -0.50% · proxy')
   })
 
   it('says so when external cues are off, and marks HMM as advisory', () => {
