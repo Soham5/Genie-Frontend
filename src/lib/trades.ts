@@ -1,4 +1,4 @@
-import type { ApiTrade, ApiTradeLeg, Lane } from '@/api/types'
+import type { ApiContract, ApiTrade, ApiTradeLeg, Lane } from '@/api/types'
 
 export interface ClosedTrade {
   id: string
@@ -29,6 +29,7 @@ export interface ClosedTrade {
   underlying: string | null
   expiry: string | null
   netCredit: number | null
+  contract?: ApiContract | null
   legs: ApiTradeLeg[]
   /** False for trades closed before the engine stored side/legs/charges. */
   hasDetail: boolean
@@ -77,6 +78,7 @@ export function normalizeTrade(t: ApiTrade): ClosedTrade | null {
     underlying: t.underlying,
     expiry: t.expiry,
     netCredit: t.net_credit,
+    contract: t.contract ?? null,
     legs: t.legs ?? [],
     hasDetail: t.gross_pnl != null,
     initialRisk: initialRisk && initialRisk > 0 ? initialRisk : null,

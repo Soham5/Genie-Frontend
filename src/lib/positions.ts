@@ -1,4 +1,4 @@
-import type { ApiTradeLeg, Lane } from '@/api/types'
+import type { ApiContract, ApiTradeLeg, Lane } from '@/api/types'
 import type { ClosedTrade } from './trades'
 
 export type Side = 'BUY' | 'SELL'
@@ -50,6 +50,8 @@ export interface Position {
   stop: number | null
   target: number | null
   legs: PosLeg[]
+  /** The ATM contract of a single-option position; null for combos, equity and trades opened before it was recorded. */
+  contract?: ApiContract | null
   carried: boolean
   source: 'closed' | 'live'
 }
@@ -84,6 +86,11 @@ export const pnlAt = (action: Side, entry: number, price: number, qty: number) =
 export const optionLabel = (l: Pick<PosLeg, 'strike' | 'type' | 'expiry'>, underlying: string | null): string => {
   if (l.strike != null && l.type) return [underlying, expiryTag(l.expiry), l.strike, l.type].filter((x) => x != null && x !== '').join(' ')
   return `${underlying ?? 'Option'} ${l.type ?? ''} · strike n/a`.trim()
+}
+
+/** `BANKNIFTY 09DEC 58000 CE`; falls back to the generic label when the contract is unknown. */
+export function contractInstrument(c: ApiContract | null | undefined, underlying: string | null, fallback: string): string {
+  return c && c.strike != null && c.option_type ? optionLabel({ strike: c.strike, type: c.option_type, expiry: c.expiry }, underlying) : fallback
 }
 
 const MONTHS = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC']
@@ -144,7 +151,7 @@ export function fromClosed(trades: ClosedTrade[]): Position[] {
         lane: t.lane,
         segment: t.exchange === 'NFO' || kind !== 'equity' ? 'NFO' : 'NSE',
         kind,
-        instrument: instrumentLabel(t.symbol, t.underlying, t.expiry),
+        instrument: contractInstrument(t.contract, t.underlying, instrumentLabel(t.symbol, t.underlying, t.expiry)),
         underlying: t.underlying,
         expiry: t.expiry,
         side: t.side ?? (kind === 'combo' ? 'SELL' : 'BUY'),
@@ -162,6 +169,7 @@ export function fromClosed(trades: ClosedTrade[]): Position[] {
         stop: t.stopLoss,
         target: t.target,
         legs,
+        contract: t.contract ?? null,
         carried: t.entryDate < t.exitDate,
         source: 'closed',
       }
@@ -180,6 +188,7 @@ export interface LiveRow {
   expiry?: string | null
   option_type?: 'CE' | 'PE' | null
   strike?: number | null
+  contract?: ApiContract | null
   leg_id?: number
   action: string
   qty: number
@@ -219,10 +228,11 @@ export function fromLive(payload: LivePayload, lane: Lane): Position[] {
     out.push({
       id: `${lane}|${row.strategy_id}|${row.symbol}|${row.entry_time ?? ''}`,
       strategy: row.strategy_id, lane, segment: isOpt ? 'NFO' : 'NSE', kind: isOpt ? 'option' : 'equity',
-      instrument: instrumentLabel(row.symbol, null, null), underlying: null, expiry: null, side, qty: row.qty, lots: null,
+      instrument: contractInstrument(row.contract, row.underlying ?? null, instrumentLabel(row.symbol, null, null)),
+      underlying: row.underlying ?? null, expiry: row.expiry ?? null, side, qty: row.qty, lots: null,
       avg: entry, ltp: row.current_price ?? null, pnl: row.unrealized_pnl ?? null, status: 'open',
       openedDate: row.session_date ?? null, openedT: clock(row.entry_time), closedT: null, exitPrice: null, reason: null,
-      stop: row.stop_loss ?? null, target: row.target ?? null, legs: [], carried: false, source: 'live',
+      stop: row.stop_loss ?? null, target: row.target ?? null, legs: [], contract: row.contract ?? null, carried: false, source: 'live',
     })
   }
 

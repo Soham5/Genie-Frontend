@@ -50,6 +50,12 @@ describe('fromClosed', () => {
     expect(totals([p])).toMatchObject({ realised: 1300, closedCount: 1, openCount: 0 })
   })
 
+  it('names the contract of a single-option trade', () => {
+    const contract = { symbol: 'BANKNIFTY09DEC2658000CE', option_type: 'CE' as const, strike: 58000, expiry: '2026-12-09', lot_size: 30 }
+    const [p] = fromClosed([closed({ symbol: 'BANKNIFTY_CE', underlying: 'BANKNIFTY', expiry: '2026-12-09', side: 'BUY', legs: [], contract })])
+    expect(p).toMatchObject({ kind: 'option', instrument: 'BANKNIFTY 09DEC 58000 CE', contract })
+  })
+
   it('degrades gracefully for older trades with no stored detail', () => {
     const [p] = fromClosed([closed({ legs: [], side: null, exchange: null, symbol: 'RELIANCE', hasDetail: false })])
     expect(p).toMatchObject({ kind: 'equity', side: 'BUY', legs: [] })

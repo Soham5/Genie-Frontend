@@ -73,8 +73,21 @@ export interface ApiTrade {
   underlying: string | null
   expiry: string | null
   net_credit: number | null
+  /** The ATM contract of a single-option trade (the index scalps); absent for combos, equity and older trades. */
+  contract?: ApiContract | null
   legs: ApiTradeLeg[] | null
   charges: { brokerage?: number; stt?: number; exchange_charges?: number; gst?: number; other?: number; slippage?: number } | null
+}
+
+/** The contract behind a single-option position, in `GET /console/trades` and `GET /papertrade/pnl`. */
+export interface ApiContract {
+  /** Trading symbol, e.g. `BANKNIFTY30DEC2658000CE`. */
+  symbol: string | null
+  option_type: 'CE' | 'PE' | null
+  strike: number | null
+  /** ISO date. */
+  expiry: string | null
+  lot_size?: number | null
 }
 
 /** One contract of an F&O combo in `GET /console/trades`. */

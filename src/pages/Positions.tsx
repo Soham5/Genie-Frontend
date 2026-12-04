@@ -5,7 +5,7 @@ import { useApiState } from '@/api/ApiProvider'
 import { useSessionDate } from '@/api/session'
 import { useTrades } from '@/api/TradesProvider'
 import { useLiveBook } from '@/hooks/useLiveBook'
-import { fromClosed, optionLabel, payoff, payoffReady, scenarios, totals, tradingSymbol, type PosLeg, type Position } from '@/lib/positions'
+import { contractInstrument, fromClosed, optionLabel, payoff, payoffReady, scenarios, totals, tradingSymbol, type PosLeg, type Position } from '@/lib/positions'
 import { fmtAgo, fmtDate, fmtINR, fmtNum, pnlTone, prettyStrategy } from '@/lib/format'
 import { Badge, Callout, Empty, PageHead, Panel, Seg, Skeleton } from '@/components/ui/Panel'
 import { SideChip } from '@/components/ui/bits'
@@ -240,6 +240,13 @@ function Detail({ p }: { p: Position }) {
             </tbody>
           </table>
         </div>
+      ) : p.contract ? (
+        <dl className="kv" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(150px, max-content))', gap: '6px 28px' }}>
+          <div><dt>Contract</dt><dd className="num" style={{ textAlign: 'left' }} title={tradingSymbol(p.contract.symbol)}>{contractInstrument(p.contract, p.underlying, p.instrument)}</dd></div>
+          {p.contract.symbol && <div><dt>Symbol</dt><dd className="num" style={{ textAlign: 'left' }}>{p.contract.symbol}</dd></div>}
+          {p.contract.strike != null && <div><dt>Strike</dt><dd className="num" style={{ textAlign: 'left' }}>{fmtNum(p.contract.strike, 0)} {p.contract.option_type}</dd></div>}
+          {p.contract.lot_size ? <div><dt>Lot size</dt><dd className="num" style={{ textAlign: 'left' }}>{p.contract.lot_size}</dd></div> : null}
+        </dl>
       ) : (
         <span className="muted">Single instrument — no multi-leg breakdown.</span>
       )}
